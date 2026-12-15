@@ -1,12 +1,16 @@
+import logging
 import os
 import pandas as pd
 import streamlit as st
 from google.genai.errors import ClientError
 from pypdf import PdfReader
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_google_genai.chat_models import ChatGoogleGenerativeAIError
 from langchain.agents import create_agent
 from langchain_core.tools import tool
 from streamlit.errors import StreamlitSecretNotFoundError
+
+logger = logging.getLogger(__name__)
  
 st.set_page_config(page_title="CareerMate AI", page_icon="💼", layout="wide")
 st.title("💼 CareerMate AI")
@@ -34,7 +38,7 @@ api_key = api_key.strip()
 @st.cache_resource
 def build_agent(key):
     llm = ChatGoogleGenerativeAI(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         google_api_key=key,
         temperature=0
     )
@@ -300,27 +304,36 @@ if st.button("🚀 Analyze my career", type="primary"):
                             st.caption(tool_reasons[tool_name])
                         st.json(call.get("args", {}))
  
-        except ClientError as error:
-            is_key_error = error.code in {401, 403} or (
-                error.code == 400
-                and "api key" in (error.message or "").casefold()
-            )
-            if is_key_error:
+        except (ClientError, ChatGoogleGenerativeAIError) as error:
+            logger.exception("Gemini career analysis failed")
+            error_code = getattr(error, "code", None)
+            error_type = type(error).__name__.casefold()
+            if error_code in {401, 403} or "auth" in error_type:
                 st.error(
                     "Gemini rejected the API key. Verify GOOGLE_API_KEY in "
                     "Streamlit Secrets and confirm Gemini API access is enabled."
                 )
+            elif error_code == 429 or "ratelimit" in error_type:
+                st.error(
+                    "Gemini rate limit or quota reached. Check the API key's "
+                    "project quota and try again later."
+                )
+            elif error_code == 404 or "modelnotfound" in error_type:
+                st.error(
+                    "The Gemini model is unavailable to this API key. Check "
+                    "model access and the configured model name."
+                )
             else:
                 st.error(
-                    f"Gemini rejected the request (HTTP {error.code}). "
-                    "Check model access, quota, and request settings."
+                    f"Gemini analysis failed ({type(error).__name__}). "
+                    "Check the Streamlit app logs for details."
                 )
-        except Exception:
+        except Exception as error:
+            logger.exception("Career analysis failed")
             st.error(
-                "Could not complete the analysis. Check API-key configuration, "
-                "model access, quota, PDF content, and deployment settings."
+                f"Career analysis failed ({type(error).__name__}). "
+                "Check the Streamlit app logs for details."
             )
-            st.caption("Sensitive exception details are hidden.")
  
 st.divider()
 st.caption(
