@@ -1,25 +1,35 @@
-import os
-import streamlit as st
 import pandas as pd
+import streamlit as st
+from google.genai.errors import ClientError
 from pypdf import PdfReader
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain.agents import create_agent
 from langchain_core.tools import tool
+from streamlit.errors import StreamlitSecretNotFoundError
  
 st.set_page_config(page_title="CareerMate AI", page_icon="💼", layout="wide")
 st.title("💼 CareerMate AI")
 st.write("Your AI-powered job search and career preparation assistant.")
  
-# Read the key from Streamlit Secrets (cloud) or environment (local).
 try:
     api_key = st.secrets["GOOGLE_API_KEY"]
-except Exception:
-    api_key = os.getenv("GOOGLE_API_KEY")
- 
-if not api_key:
-    st.error("Gemini API key is not configured.")
+except (KeyError, StreamlitSecretNotFoundError):
+    api_key = ""
+
+if (
+    not isinstance(api_key, str)
+    or not api_key.strip()
+    or api_key.strip().casefold() == "your_api_key"
+):
+    st.error(
+        "Gemini API key is missing or still a placeholder. Set GOOGLE_API_KEY "
+        "in Streamlit Community Cloud app settings > Secrets (or in "
+        ".streamlit/secrets.toml for local runs)."
+    )
     st.stop()
  
+api_key = api_key.strip()
+
 @st.cache_resource
 def build_agent(key):
     llm = ChatGoogleGenerativeAI(
@@ -202,9 +212,27 @@ if st.button("🚀 Analyze my career", type="primary"):
                         st.write("Tool:", call.get("name"))
                         st.json(call.get("args", {}))
  
-        except Exception as error:
-            st.error(f"Could not complete the analysis: {error}")
-            st.caption("Check the API key, model access, quota, PDF and deployment logs.")
+        except ClientError as error:
+            is_key_error = error.code in {401, 403} or (
+                error.code == 400
+                and "api key" in (error.message or "").casefold()
+            )
+            if is_key_error:
+                st.error(
+                    "Gemini rejected the API key. Verify GOOGLE_API_KEY in "
+                    "Streamlit Secrets and confirm Gemini API access is enabled."
+                )
+            else:
+                st.error(
+                    f"Gemini rejected the request (HTTP {error.code}). "
+                    "Check model access, quota, and request settings."
+                )
+        except Exception:
+            st.error(
+                "Could not complete the analysis. Check API-key configuration, "
+                "model access, quota, PDF content, and deployment settings."
+            )
+            st.caption("Sensitive exception details are hidden.")
  
 st.divider()
 st.caption(
